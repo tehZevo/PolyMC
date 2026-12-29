@@ -1,0 +1,93 @@
+name: Nightly
+
+# Release build of the launcher for Linux, cached per commit and uploaded as an
+# artifact, then launched headless by the e2e tests.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.ci/e2e/**'
+      - '.github/workflows/nightly.yml'
+      - '.github/workflows/e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (Linux x86_64)
+    # forks get the nightly only when they ask for it
+    if: github.event_name != 'schedule' || github.repository == 'PolyMC/PolyMC'
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed git
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: 'true'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: ./.ci/e2e/deps.sh build
+
+      - name: Restore nightly build
+        id: nightly
+        uses: actions/cache@v4
+        with:
+          path: install
+          key: nightly-linux-x86_64-${{ github.sha }}
+
+      - name: Restore ccache
+        if: steps.nightly.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: nightly-ccache-${{ github.sha }}
+          restore-keys: nightly-ccache-
+
+      - name: Build
+        if: steps.nightly.outputs.cache-hit != 'true'
+        run: |
+          ccache -z
+          # precompiled headers make ccache skip almost every file
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DENABLE_LTO=OFF
+          cmake --build build -j"$(nproc)"
+          cmake --install build
+          ccache -s
+
+      - name: Pack
+        # tar keeps the executable bit, which artifacts drop
+        run: tar -C install -czf polymc-nightly-linux-x86_64.tar.gz .
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: polymc-nightly-linux-x86_64
+          path: polymc-nightly-linux-x86_64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  e2e:
+    name: E2E
+    needs: build
+    uses: ./.github/workflows/e2e.yml
+    with:
+      artifact: polymc-nightly-linux-x86_64
