@@ -103,14 +103,16 @@ while (( $(date +%s) < END )); do
 done
 
 JAVA_LINE=
-if [ -n "$AUTO_JAVA" ]; then
+# only once the game ran, so a failed launch keeps its own reason
+if [ -n "$AUTO_JAVA" ] && [ "$RESULT" = PASS ]; then
   PICKED=
   # "1.8.0_x" -> 8, "21.0.5" -> 21
   [ -n "${GAME_JAVA:-}" ] && PICKED=$("$GAME_JAVA" -version 2>&1 | grep -m1 -oE 'version "[0-9.]+' |
     sed -E 's/version "(1\.)?([0-9]+).*/\2/')
   JAVA_LINE="Java from $AUTO_JAVA: game ran on Java ${PICKED:-?} (${GAME_JAVA:-not seen}), expected ${EXPECT_JAVA:-any}"
-  if [[ "${GAME_JAVA:-}" != "$(realpath "$DATA")/java/"* ]]; then
-    RESULT=FAIL; REASON="game did not run on a downloaded Java"
+  # downloaded runtimes live in <dir>/java/<provider>-<type>-<version>
+  if [[ "${GAME_JAVA:-}" != "$(realpath "$DATA")/java/$AUTO_JAVA-"* ]]; then
+    RESULT=FAIL; REASON="game did not run on a Java downloaded from $AUTO_JAVA"
   elif [ -n "$EXPECT_JAVA" ] && [ "$PICKED" != "$EXPECT_JAVA" ]; then
     RESULT=FAIL; REASON="game ran on Java $PICKED, expected $EXPECT_JAVA"
   fi
