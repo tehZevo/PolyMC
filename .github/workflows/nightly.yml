@@ -1,0 +1,87 @@
+name: Nightly
+
+# Release build of the launcher for Linux, cached per commit and uploaded as an
+# artifact, then launched headless by the e2e tests.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.ci/e2e/**'
+      - '.github/workflows/nightly.yml'
+      - '.github/workflows/e2e.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (Linux x86_64)
+    # forks get the nightly only when they ask for it
+    if: github.event_name != 'schedule' || github.repository == 'PolyMC/PolyMC'
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 45
+    steps:
+      # a commit that was already built is only packed and uploaded again
+      - name: Cache nightly build
+        id: nightly
+        uses: actions/cache@v4
+        with:
+          path: install
+          key: nightly-linux-x86_64-${{ github.sha }}
+
+      - name: Install Git
+        if: steps.nightly.outputs.cache-hit != 'true'
+        run: pacman -Syu --noconfirm --needed git
+
+      - name: Checkout
+        if: steps.nightly.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          submodules: 'true'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        if: steps.nightly.outputs.cache-hit != 'true'
+        run: ./.ci/e2e/deps.sh build
+
+      - name: Setup ccache
+        if: steps.nightly.outputs.cache-hit != 'true'
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2.28
+        with:
+          key: nightly-linux-x86_64
+
+      - name: Build
+        if: steps.nightly.outputs.cache-hit != 'true'
+        env:
+          INSTALL_DIR: ${{ github.workspace }}/install
+        run: |
+          ./.ci/configure.sh
+          cmake --build build
+          cmake --install build
+
+      - name: Pack
+        # tar keeps the executable bit, which artifacts drop
+        run: tar -C install -czf polymc-nightly-linux-x86_64.tar.gz .
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: polymc-nightly-linux-x86_64
+          path: polymc-nightly-linux-x86_64.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  e2e:
+    name: E2E
+    needs: build
+    uses: ./.github/workflows/e2e.yml
+    with:
+      artifact: polymc-nightly-linux-x86_64
