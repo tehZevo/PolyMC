@@ -14,6 +14,7 @@ build)
 run)
 	pacman -Syu --noconfirm --needed \
 		libarchive mesa qt6-base qt6-imageformats qt6-svg \
+		libxcursor libxi libxtst \
 		xorg-server-xvfb xorg-xrandr zstd
 	if [ -n "${E2E_JAVA:-}" ]; then
 		pacman -S --noconfirm --needed "jdk${E2E_JAVA}-openjdk"
