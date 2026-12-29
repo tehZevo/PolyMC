@@ -81,6 +81,9 @@ while (( $(date +%s) < END )); do
   done
   if [ -n "${T["rendering (texture atlas built)"]:-}" ]; then RESULT=PASS; REASON="game rendered"; break; fi
   if ! kill -0 "$LPID" 2>/dev/null; then REASON="launcher exited early"; break; fi
+  # on a failed launch the launcher shows an error and stays open, so don't wait it out
+  FAILED=$(grep -m1 -E 'Task "LaunchController\([^)]*\)" failed:' "$RUN/launcher.out" | sed -E 's/.*failed: *//')
+  if [ -n "$FAILED" ]; then REASON="launch failed: $FAILED"; break; fi
   sleep 0.2
 done
 
