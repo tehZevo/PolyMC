@@ -19,6 +19,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     container: archlinux:latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -57,19 +58,17 @@ jobs:
       - name: Launch
         env:
           LAUNCHER: ${{ github.workspace }}/polymc/bin/polymc
-          JAVA: ${{ matrix.java && format('/usr/lib/jvm/java-{0}-openjdk/bin/java', matrix.java) || '' }}
           CACHE: ${{ github.workspace }}/mc-cache
           WORK: ${{ github.workspace }}/runs
-        run: ./.ci/e2e/run-e2e.sh "${{ matrix.mc }}" 600
+        run: xvfb-run -a -s '-screen 0 1280x720x24' ./.ci/e2e/run-e2e.sh "${{ matrix.mc }}" 600
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-logs-${{ strategy.job-index }}
+          name: e2e-logs ${{ matrix.name }}
           if-no-files-found: ignore
           path: |
             ${{ env.RUN_DIR }}/launcher.out
-            ${{ env.RUN_DIR }}/xvfb.log
             ${{ env.RUN_DIR }}/data/PolyMC-0.log
             ${{ env.RUN_DIR }}/data/instances/e2e/.minecraft/logs/latest.log
