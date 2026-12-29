@@ -26,6 +26,23 @@ jobs:
           - name: Vanilla 1.21.1
             mc: '1.21.1'
             java: '21'
+          # no system Java: the launcher has to download the right one
+          - name: Auto Java (Mojang) 1.21.1
+            mc: '1.21.1'
+            auto_java: mojang
+            expect_java: '21'
+          - name: Auto Java (Mojang) 1.12.2
+            mc: '1.12.2'
+            auto_java: mojang
+            expect_java: '8'
+          - name: Auto Java (Adoptium) 1.21.1
+            mc: '1.21.1'
+            auto_java: adoptium
+            expect_java: '21'
+          - name: Auto Java (Azul) 1.21.1
+            mc: '1.21.1'
+            auto_java: azul
+            expect_java: '21'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -58,6 +75,8 @@ jobs:
         env:
           LAUNCHER: ${{ github.workspace }}/polymc/bin/polymc
           JAVA: ${{ matrix.java && format('/usr/lib/jvm/java-{0}-openjdk/bin/java', matrix.java) || '' }}
+          AUTO_JAVA: ${{ matrix.auto_java }}
+          EXPECT_JAVA: ${{ matrix.expect_java }}
           CACHE: ${{ github.workspace }}/mc-cache
           WORK: ${{ github.workspace }}/runs
         run: ./.ci/e2e/run-e2e.sh "${{ matrix.mc }}" 600

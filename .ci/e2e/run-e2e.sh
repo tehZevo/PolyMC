@@ -3,12 +3,16 @@
 # account under Xvfb -> pass when the game builds its texture atlases (rendering works).
 # Usage: run-e2e.sh [mc_version] [timeout_secs]
 # Env: LAUNCHER, JAVA, XVFB, CACHE (shared game-file cache), WORK (run dirs go here)
+#      AUTO_JAVA=<mojang|adoptium|azul>  let the launcher download Java itself
+#      EXPECT_JAVA=<major>               with AUTO_JAVA, the Java version it must pick
 set -uo pipefail
 
 MC_VERSION=${1:-1.21.1}
 TIMEOUT=${2:-300}
 LAUNCHER=${LAUNCHER:-polymc}
-JAVA=${JAVA:-$(command -v java)}
+AUTO_JAVA=${AUTO_JAVA:-}
+EXPECT_JAVA=${EXPECT_JAVA:-}
+[ -z "$AUTO_JAVA" ] && JAVA=${JAVA:-$(command -v java)}
 XVFB=${XVFB:-Xvfb}
 CACHE=${CACHE:-$PWD/mc-cache}
 WORK=${WORK:-$PWD/runs}
@@ -24,11 +28,15 @@ for d in assets libraries meta versions cache; do ln -s "$CACHE/$d" "$DATA/$d"; 
 cat > "$DATA/polymc.cfg" <<EOF
 Language=en_US
 IgnoreJavaWizard=true
-AutomaticJava=false
-JavaPath=$JAVA
 MaxMemAlloc=2048
 MinMemAlloc=512
 EOF
+if [ -n "$AUTO_JAVA" ]; then
+  # no JavaPath, so a failed download has nothing to fall back to
+  printf 'AutomaticJava=true\nAutomaticJavaProvider=%s\n' "$AUTO_JAVA" >> "$DATA/polymc.cfg"
+else
+  printf 'AutomaticJava=false\nJavaPath=%s\n' "$JAVA" >> "$DATA/polymc.cfg"
+fi
 
 # offline account, same shape MinecraftAccount::createOffline() saves
 UUID=$(python3 -I -c "import hashlib,sys;h=bytearray(hashlib.md5(b'OfflinePlayer:'+sys.argv[1].encode()).digest());h[6]=h[6]&0x0f|0x30;h[8]=h[8]&0x3f|0x80;print(h.hex())" "$USER_NAME")
@@ -64,10 +72,12 @@ trap cleanup EXIT
 
 GAMELOG=$DATA/instances/e2e/.minecraft/logs/latest.log
 # stage name | file | pattern (first match wins, stages recorded in any order)
-STAGES=(
+STAGES=()
+[ -n "$AUTO_JAVA" ] && STAGES+=("Java downloaded|$RUN/launcher.out|JavaRuntime::InstallTask.*succeeded")
+STAGES+=(
   "files ready (meta+libs+assets)|$RUN/launcher.out|ScanModFolders.*succeeded"
   "game JVM up (Setting user)|$GAMELOG|Setting user:"
-  "rendering (texture atlas built)|$GAMELOG|Created: .*minecraft:textures/atlas"
+  "rendering (texture atlas built)|$GAMELOG|Created: .*(minecraft:textures/atlas|textures-atlas)"
 )
 declare -A T
 elapsed() { awk -v a="$T0" -v b="$(date +%s.%N)" 'BEGIN{printf "%.1f", b-a}'; }
@@ -79,6 +89,13 @@ while (( $(date +%s) < END )); do
     IFS='|' read -r name file pat <<<"$s"
     [ -z "${T[$name]:-}" ] && [ -f "$file" ] && grep -qE "$pat" "$file" && T[$name]=$(elapsed)
   done
+  # while the game runs, note which java binary it runs on
+  if [ -z "${GAME_JAVA:-}" ] && [ -n "${T["game JVM up (Setting user)"]:-}" ]; then
+    for pid in $(pgrep -g "$LPID"); do
+      exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+      [ "${exe##*/}" = java ] && GAME_JAVA=$exe && break
+    done
+  fi
   if [ -n "${T["rendering (texture atlas built)"]:-}" ]; then RESULT=PASS; REASON="game rendered"; break; fi
   if ! kill -0 "$LPID" 2>/dev/null; then REASON="launcher exited early"; break; fi
   # on a failed launch the launcher shows an error and stays open, so don't wait it out
@@ -87,8 +104,23 @@ while (( $(date +%s) < END )); do
   sleep 0.2
 done
 
+JAVA_LINE=
+if [ -n "$AUTO_JAVA" ]; then
+  PICKED=
+  # "1.8.0_x" -> 8, "21.0.5" -> 21
+  [ -n "${GAME_JAVA:-}" ] && PICKED=$("$GAME_JAVA" -version 2>&1 | grep -m1 -oE 'version "[0-9.]+' |
+    sed -E 's/version "(1\.)?([0-9]+).*/\2/')
+  JAVA_LINE="Java from $AUTO_JAVA: game ran on Java ${PICKED:-?} (${GAME_JAVA:-not seen}), expected ${EXPECT_JAVA:-any}"
+  if [[ "${GAME_JAVA:-}" != "$(realpath "$DATA")/java/"* ]]; then
+    RESULT=FAIL; REASON="game did not run on a downloaded Java"
+  elif [ -n "$EXPECT_JAVA" ] && [ "$PICKED" != "$EXPECT_JAVA" ]; then
+    RESULT=FAIL; REASON="game ran on Java $PICKED, expected $EXPECT_JAVA"
+  fi
+fi
+
 {
   echo "### PolyMC → Minecraft $MC_VERSION: $RESULT ($REASON)"
+  [ -n "$JAVA_LINE" ] && echo && echo "$JAVA_LINE"
   echo
   echo "| stage | seconds since launcher start |"
   echo "|---|---|"
